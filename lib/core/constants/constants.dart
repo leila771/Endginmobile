@@ -1,7 +1,7 @@
 class AppConstants {
   // API Configuration
-  static const String translationApiBaseUrl = 'https://your-api-url.com';
-  static const String translateEndpoint = '/api/translate';
+  static const String translationApiBaseUrl = 'http://192.168.1.105:9000';
+  static const String translateEndpoint = '/translate';
 
   // API Timeouts
   static const Duration connectTimeout = Duration(seconds: 30);

@@ -20,6 +20,9 @@ class TranslationCubit extends Cubit<TranslationState> {
   Timer? _recordingTimer;
   Duration _recordingDuration = Duration.zero;
 
+  // Stream subscription for watching messages
+  StreamSubscription<List<MessageModel>>? _messagesSubscription;
+
   TranslationCubit({
     required LocalDatabaseRepository localRepository,
     required TranslationApiRepository apiRepository,
@@ -27,12 +30,41 @@ class TranslationCubit extends Cubit<TranslationState> {
        _apiRepository = apiRepository,
        super(const TranslationInitial());
 
-  /// Initialize the cubit and load messages from database
+  /// Initialize the cubit and start watching messages
   Future<void> initialize() async {
     emit(const TranslationLoadingHistory());
 
     try {
       await _localRepository.initialize();
+
+      // Start watching messages in real-time
+      _messagesSubscription = _localRepository.watchMessages().listen(
+        (messages) {
+          _messages = messages;
+
+          // Only emit loaded state if not currently in special states
+          if (state is! TranslationInProgress &&
+              state is! TranslationRecording) {
+            emit(
+              TranslationLoaded(
+                messages: List.from(_messages),
+                currentLanguage: _currentLanguage,
+              ),
+            );
+          }
+        },
+        onError: (error) {
+          emit(
+            TranslationError(
+              messages: _messages,
+              currentLanguage: _currentLanguage,
+              error: 'Failed to watch messages: ${error.toString()}',
+            ),
+          );
+        },
+      );
+
+      // Initial load
       await loadMessages();
     } catch (e) {
       emit(
@@ -45,7 +77,7 @@ class TranslationCubit extends Cubit<TranslationState> {
     }
   }
 
-  /// Load messages from local database
+  /// Load messages from local database (initial load only)
   Future<void> loadMessages() async {
     try {
       _messages = await _localRepository.getAllMessages();
@@ -83,9 +115,7 @@ class TranslationCubit extends Cubit<TranslationState> {
       targetLanguage: targetLanguage,
     );
 
-    // Add to local list and emit
-    _messages.add(userMessage);
-
+    // Emit translating state
     emit(
       TranslationInProgress(
         messages: List.from(_messages),
@@ -94,7 +124,7 @@ class TranslationCubit extends Cubit<TranslationState> {
       ),
     );
 
-    // Save user message to database
+    // Save user message to database (watcher will update UI automatically)
     try {
       await _localRepository.saveMessage(userMessage);
     } catch (e) {
@@ -128,19 +158,11 @@ class TranslationCubit extends Cubit<TranslationState> {
           userMessageId: userMessage.messageId,
         );
 
-        // Update local messages list
-        final userIndex = _messages.indexWhere(
-          (m) => m.messageId == userMessage.messageId,
-        );
-        if (userIndex != -1) {
-          _messages[userIndex] = updatedUserMessage;
-        }
-        _messages.add(botMessage);
-
-        // Save to database
+        // Save both messages (watcher will update UI)
         await _localRepository.saveMessage(updatedUserMessage);
         await _localRepository.saveMessage(botMessage);
 
+        // Emit success state briefly
         emit(
           TranslationSuccess(
             messages: List.from(_messages),
@@ -150,7 +172,7 @@ class TranslationCubit extends Cubit<TranslationState> {
           ),
         );
 
-        // Emit loaded state after success
+        // Return to loaded state
         await Future.delayed(const Duration(milliseconds: 100));
         emit(
           TranslationLoaded(
@@ -180,13 +202,6 @@ class TranslationCubit extends Cubit<TranslationState> {
       errorMessage: errorMessage,
     );
 
-    final userIndex = _messages.indexWhere(
-      (m) => m.messageId == userMessage.messageId,
-    );
-    if (userIndex != -1) {
-      _messages[userIndex] = failedMessage;
-    }
-
     await _localRepository.updateMessageError(
       userMessage.messageId,
       errorMessage,
@@ -213,17 +228,6 @@ class TranslationCubit extends Cubit<TranslationState> {
       return;
     }
 
-    // Update message status to sending
-    final retryMessage = message.copyWith(
-      status: AppConstants.messageStatusSending,
-      errorMessage: null,
-    );
-
-    final messageIndex = _messages.indexWhere((m) => m.messageId == messageId);
-    if (messageIndex != -1) {
-      _messages[messageIndex] = retryMessage;
-    }
-
     emit(
       TranslationInProgress(
         messages: List.from(_messages),
@@ -248,9 +252,10 @@ class TranslationCubit extends Cubit<TranslationState> {
       if (result['success'] == true) {
         final translatedText = result['translatedText'] as String;
 
-        final updatedMessage = retryMessage.copyWith(
+        final updatedMessage = message.copyWith(
           status: AppConstants.messageStatusSent,
           translatedText: translatedText,
+          errorMessage: null,
         );
 
         final botMessage = MessageModel.botMessage(
@@ -260,11 +265,6 @@ class TranslationCubit extends Cubit<TranslationState> {
           targetLanguage: message.targetLanguage,
           userMessageId: message.messageId,
         );
-
-        if (messageIndex != -1) {
-          _messages[messageIndex] = updatedMessage;
-        }
-        _messages.add(botMessage);
 
         await _localRepository.saveMessage(updatedMessage);
         await _localRepository.saveMessage(botMessage);
@@ -287,12 +287,12 @@ class TranslationCubit extends Cubit<TranslationState> {
         );
       } else {
         await _handleTranslationError(
-          retryMessage,
+          message,
           result['error'] as String? ?? AppConstants.errorTranslation,
         );
       }
     } catch (e) {
-      await _handleTranslationError(retryMessage, AppConstants.errorNetwork);
+      await _handleTranslationError(message, AppConstants.errorNetwork);
     }
   }
 
@@ -383,7 +383,7 @@ class TranslationCubit extends Cubit<TranslationState> {
   Future<void> deleteMessage(String messageId) async {
     try {
       await _localRepository.deleteMessage(messageId);
-      _messages.removeWhere((m) => m.messageId == messageId);
+      // Watcher will automatically update _messages
 
       emit(
         TranslationMessageDeleted(
@@ -415,7 +415,7 @@ class TranslationCubit extends Cubit<TranslationState> {
   Future<void> clearAllMessages() async {
     try {
       await _localRepository.clearAllMessages();
-      _messages.clear();
+      // Watcher will automatically update _messages to empty list
 
       emit(TranslationCleared(currentLanguage: _currentLanguage));
 
@@ -446,6 +446,8 @@ class TranslationCubit extends Cubit<TranslationState> {
   @override
   Future<void> close() {
     _recordingTimer?.cancel();
+    _messagesSubscription?.cancel();
+    _localRepository.dispose();
     return super.close();
   }
 }

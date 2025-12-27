@@ -1,8 +1,13 @@
+import 'dart:async';
 import '../../datasources/local_database_service.dart';
 import '../../models/message_model.dart';
 
 class LocalDatabaseRepository {
   final LocalDatabaseService _databaseService;
+
+  // Stream controller pour exposer les messages
+  StreamController<List<MessageModel>>? _messagesStreamController;
+  StreamSubscription? _messagesSubscription;
 
   LocalDatabaseRepository({LocalDatabaseService? databaseService})
     : _databaseService = databaseService ?? LocalDatabaseService.instance;
@@ -10,6 +15,11 @@ class LocalDatabaseRepository {
   /// Initialize database
   Future<void> initialize() async {
     await _databaseService.initialize();
+  }
+
+  /// Watch all messages in real-time
+  Stream<List<MessageModel>> watchMessages() {
+    return _databaseService.watchAllMessages();
   }
 
   /// Save a message
@@ -30,7 +40,7 @@ class LocalDatabaseRepository {
     }
   }
 
-  /// Get all messages
+  /// Get all messages (one-time fetch)
   Future<List<MessageModel>> getAllMessages() async {
     try {
       return await _databaseService.getAllMessages();
@@ -54,7 +64,7 @@ class LocalDatabaseRepository {
     }
   }
 
-  /// Get message by ID
+  /// Get a message by messageId
   Future<MessageModel?> getMessageById(String messageId) async {
     try {
       return await _databaseService.getMessageById(messageId);
@@ -90,7 +100,7 @@ class LocalDatabaseRepository {
     }
   }
 
-  /// Clear all messages
+  /// Delete all messages
   Future<void> clearAllMessages() async {
     try {
       await _databaseService.clearAllMessages();
@@ -126,11 +136,6 @@ class LocalDatabaseRepository {
     }
   }
 
-  /// Watch all messages (real-time)
-  Stream<List<MessageModel>> watchAllMessages() {
-    return _databaseService.watchAllMessages();
-  }
-
   /// Search messages
   Future<List<MessageModel>> searchMessages(String query) async {
     try {
@@ -150,5 +155,11 @@ class LocalDatabaseRepository {
     } catch (e) {
       throw Exception('Failed to get messages by date range: ${e.toString()}');
     }
+  }
+
+  /// Dispose resources
+  void dispose() {
+    _messagesSubscription?.cancel();
+    _messagesStreamController?.close();
   }
 }

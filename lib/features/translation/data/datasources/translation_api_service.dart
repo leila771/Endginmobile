@@ -55,11 +55,7 @@ class TranslationApiService {
     try {
       final response = await _dio.post(
         AppConstants.translateEndpoint,
-        data: {
-          'text': text,
-          'source_language': sourceLanguage,
-          'target_language': targetLanguage,
-        },
+        data: {"max_length": 512, "num_beams": 5, "text": text},
       );
 
       if (response.statusCode == 200) {
